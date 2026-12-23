@@ -3,8 +3,8 @@
 A small coordinator that lets several agents, on several machines, share a queue of tasks
 without doing the same work twice and without acting before a human approves.
 
-**Status: work in progress.** SQL Server core, ASP.NET Core API and integration tests.
-Docker Compose setup is not written yet.
+**Status: work in progress.** SQL Server core, ASP.NET Core API, integration tests and a
+Docker Compose setup.
 
 ## What it does
 
@@ -33,9 +33,8 @@ The rules live in the database, so every client is bound by them.
 
 ## Roadmap
 
-1. Docker Compose: API and SQL Server start with one command.
-2. Retry limit for tasks that keep failing.
-3. Notify the owner when a task is waiting for approval.
+1. Retry limit for tasks that keep failing.
+2. Notify the owner when a task is waiting for approval.
 
 ## Known limitations
 
@@ -43,7 +42,28 @@ The rules live in the database, so every client is bound by them.
 - Anyone with direct database access bypasses the API identity.
 - Orchestration of the agents themselves is manual; this project only coordinates tasks.
 
-## Setup
+## Run with Docker
+
+Requires Docker with Compose, on an x86-64 machine (SQL Server has no ARM image).
+
+1. Copy `.env.example` to `.env` and fill in the values.
+2. `docker compose up`
+
+This starts SQL Server, creates the database from `sql/`, and serves the API on
+`http://127.0.0.1:8080`. Try it with `curl` (use the keys from your `.env`):
+
+```sh
+curl -X POST http://127.0.0.1:8080/tasks -H "X-Api-Key: <owner key>" \
+  -H "Content-Type: application/json" -d '{"id":"first-task"}'
+curl -X POST http://127.0.0.1:8080/tasks/next -H "X-Api-Key: <agent key>" \
+  -H "Content-Type: application/json" -d '{"leaseSeconds":60}'
+```
+
+The data is kept between runs. `docker compose down -v` deletes it. SQL Server keeps the
+`sa` password it was first started with, so delete the data if you change it. The setup does
+not upgrade an existing database when the scripts in `sql/` change.
+
+## Run without Docker
 
 1. Create the database: run the scripts in `sql/` in numeric order with `sqlcmd`.
 2. Set `ConnectionStrings__Coordinator`, and per client `Clients__0__Name`, `Clients__0__Key`

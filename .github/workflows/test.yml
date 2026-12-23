@@ -32,3 +32,29 @@ jobs:
         env:
           COORDINATOR_TEST_SQL: Server=localhost,1433;User ID=sa;Password=${{ env.SA_PASSWORD }};TrustServerCertificate=True
         run: dotnet test tests/TaskCoordinator.Tests
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Write throwaway settings
+        run: |
+          for name in SA_PASSWORD API_DB_PASSWORD OWNER_API_KEY AGENT_API_KEY; do
+            echo "$name=Ci-$(openssl rand -hex 16)" >> .env
+          done
+      - name: Start the stack
+        run: docker compose up -d --build
+      - name: Send real requests
+        run: |
+          set -a; . ./.env; set +a
+          bash docker/smoke-test.sh
+      - name: A second start keeps the database
+        run: |
+          docker compose down
+          docker compose up -d
+          set -a; . ./.env; set +a
+          bash docker/smoke-test.sh
+      - name: Logs
+        if: failure()
+        run: docker compose logs
