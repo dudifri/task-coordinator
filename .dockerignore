@@ -1,0 +1,5 @@
+# Only the API source is needed to build the image.
+*
+!src/
+**/bin/
+**/obj/
