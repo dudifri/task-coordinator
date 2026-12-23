@@ -31,7 +31,7 @@ The rules live in the database, so every client is bound by them.
 
 ## Roadmap
 
-1. SQL core (in `sql/`). To be verified on a clean database from this branch.
+1. SQL core (in `sql/`). To be verified on a clean database from this repository.
 2. ASP.NET Core Web API over the stored procedures.
 3. Automated tests, including concurrent claims (xUnit).
 4. Docker Compose: API and SQL Server start with one command.
