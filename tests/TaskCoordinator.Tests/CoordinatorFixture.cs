@@ -1,0 +1,74 @@
+using System.Net.Http.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Configuration;
+
+namespace TaskCoordinator.Tests;
+
+/// <summary>Builds a fresh database from the scripts in sql/ and hosts the API against it.</summary>
+public sealed class CoordinatorFixture : IAsyncLifetime
+{
+    private readonly string _server = Environment.GetEnvironmentVariable("COORDINATOR_TEST_SQL")
+        ?? throw new InvalidOperationException("Set COORDINATOR_TEST_SQL to a SQL Server connection string.");
+    private readonly string _database = "coord_test_" + Guid.NewGuid().ToString("N")[..8];
+    private WebApplicationFactory<Program> _factory = null!;
+
+    public async Task InitializeAsync()
+    {
+        await using var connection = new SqlConnection(_server);
+        await connection.OpenAsync();
+        foreach (var script in Directory.GetFiles(Path.Combine(RepositoryRoot(), "sql"), "*.sql").Order())
+        {
+            var text = (await File.ReadAllTextAsync(script)).Replace("$(DbName)", _database);
+            foreach (var batch in Regex.Split(text, @"^\s*GO\s*$", RegexOptions.Multiline))
+            {
+                if (string.IsNullOrWhiteSpace(batch)) continue;
+                await using var command = new SqlCommand(batch, connection);
+                await command.ExecuteNonQueryAsync();
+            }
+        }
+
+        var settings = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Coordinator"] =
+                new SqlConnectionStringBuilder(_server) { InitialCatalog = _database }.ConnectionString
+        };
+        var clients = new[] { ("owner", "owner"), ("agent-a", "agent"), ("agent-b", "agent") };
+        for (var i = 0; i < clients.Length; i++)
+        {
+            settings[$"Clients:{i}:Name"] = clients[i].Item1;
+            settings[$"Clients:{i}:Role"] = clients[i].Item2;
+            settings[$"Clients:{i}:Key"] = "test-" + clients[i].Item1;
+        }
+        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
+        {
+            foreach (var (key, value) in settings) b.UseSetting(key, value);
+        });
+    }
+
+    public HttpClient As(string name)
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Api-Key", "test-" + name);
+        return client;
+    }
+
+    public async Task DisposeAsync()
+    {
+        await _factory.DisposeAsync();
+        SqlConnection.ClearAllPools();
+        await using var connection = new SqlConnection(_server);
+        await connection.OpenAsync();
+        await using var command = new SqlCommand($"DROP DATABASE [{_database}]", connection);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static string RepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, "sql")))
+            directory = directory.Parent;
+        return directory?.FullName ?? throw new InvalidOperationException("sql/ folder not found.");
+    }
+}
