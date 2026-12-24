@@ -54,6 +54,15 @@ public sealed class CoordinatorFixture : IAsyncLifetime
         return client;
     }
 
+    /// <summary>A direct connection to the test database, for tests that must hold a transaction open.</summary>
+    public async Task<SqlConnection> OpenDatabase()
+    {
+        var connection = new SqlConnection(
+            new SqlConnectionStringBuilder(_server) { InitialCatalog = _database }.ConnectionString);
+        await connection.OpenAsync();
+        return connection;
+    }
+
     public async Task DisposeAsync()
     {
         await _factory.DisposeAsync();

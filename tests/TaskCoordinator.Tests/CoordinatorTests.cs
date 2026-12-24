@@ -1,5 +1,7 @@
+using System.Data;
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.Data.SqlClient;
 
 namespace TaskCoordinator.Tests;
 
@@ -51,6 +53,25 @@ public sealed class CoordinatorTests : IAsyncLifetime
 
         (await _fixture.As("agent-a").PostAsync("/tasks/high/complete", null)).EnsureSuccessStatusCode();
         Assert.Equal("child", await Next("agent-b"));
+    }
+
+    [Fact]
+    public async Task Next_returns_another_task_while_one_is_being_claimed()
+    {
+        await Create("first", priority: 2);
+        await Create("second", priority: 1);
+
+        // Claim "first" inside a transaction that stays open, so its locks are still held.
+        await using var connection = await _fixture.OpenDatabase();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        await using var claim = new SqlCommand("coord.next_task", connection, transaction)
+        { CommandType = CommandType.StoredProcedure };
+        claim.Parameters.AddWithValue("@station", "holder");
+        claim.Parameters.AddWithValue("@lease_seconds", 60);
+        Assert.Equal("first", await claim.ExecuteScalarAsync());
+
+        Assert.Equal("second", await Next("agent-a"));
+        await transaction.RollbackAsync();
     }
 
     [Fact]
