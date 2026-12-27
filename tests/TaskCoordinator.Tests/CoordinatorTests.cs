@@ -105,4 +105,126 @@ public sealed class CoordinatorTests : IAsyncLifetime
         var response = await _fixture.As("stranger").PostAsJsonAsync("/tasks/next", Lease);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
+
+    private async Task<HttpResponseMessage> Claim(string agent, string id, int seconds = 60) =>
+        await _fixture.As(agent).PostAsJsonAsync($"/tasks/{id}/claim", new { leaseSeconds = seconds });
+
+    private async Task<int> AuditCount(string taskId, string action)
+    {
+        await using var connection = await _fixture.OpenDatabase();
+        await using var command = new SqlCommand(
+            "SELECT COUNT(*) FROM coord.audit_log WHERE task_id = @t AND action = @a", connection);
+        command.Parameters.AddWithValue("@t", taskId);
+        command.Parameters.AddWithValue("@a", action);
+        return (int)(await command.ExecuteScalarAsync())!;
+    }
+
+    [Fact]
+    public async Task An_expired_lease_can_be_taken_over_and_is_audited()
+    {
+        await Create("stuck");
+        Assert.Equal(HttpStatusCode.OK, (await Claim("agent-a", "stuck", seconds: 1)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Claim("agent-b", "stuck")).StatusCode);
+
+        await Task.Delay(TimeSpan.FromSeconds(1.5));
+        Assert.Equal(HttpStatusCode.OK, (await Claim("agent-b", "stuck")).StatusCode);
+        Assert.Equal(1, await AuditCount("stuck", "lease_expired"));
+    }
+
+    [Fact]
+    public async Task Stopping_a_task_stops_its_children_and_resume_restores_them()
+    {
+        await Create("parent");
+        await Create("child", parentId: "parent");
+        Assert.Equal(HttpStatusCode.OK, (await Claim("agent-a", "parent")).StatusCode);
+
+        var stop = await _fixture.As("owner").PostAsJsonAsync("/tasks/parent/stop", new { text = "wrong plan" });
+        stop.EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Conflict, (await Claim("agent-b", "child")).StatusCode);
+        Assert.Null(await Next("agent-b"));
+
+        var resume = await _fixture.As("owner").PostAsJsonAsync("/tasks/parent/resume", new { text = "plan fixed" });
+        resume.EnsureSuccessStatusCode();
+        // The claimed parent went back to available, so another agent can take it.
+        Assert.Equal("parent", await Next("agent-b"));
+        Assert.Equal(1, await AuditCount("child", "stop"));
+        Assert.Equal(1, await AuditCount("child", "resume"));
+    }
+
+    [Fact]
+    public async Task Only_the_owner_can_stop_or_resume()
+    {
+        await Create("guarded");
+        var agent = _fixture.As("agent-a");
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await agent.PostAsJsonAsync("/tasks/guarded/stop", new { text = "no" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await agent.PostAsJsonAsync("/tasks/guarded/resume", new { text = "no" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await agent.PostAsJsonAsync("/tasks", new { id = "sneaky" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Only_the_holder_can_release_and_a_reason_is_required()
+    {
+        await Create("work");
+        Assert.Equal("work", await Next("agent-a"));
+
+        var other = await _fixture.As("agent-b").PostAsJsonAsync("/tasks/work/release", new { text = "mine now" });
+        Assert.Equal(HttpStatusCode.Conflict, other.StatusCode);
+        var empty = await _fixture.As("agent-a").PostAsJsonAsync("/tasks/work/release", new { text = " " });
+        Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
+
+        var holder = await _fixture.As("agent-a").PostAsJsonAsync("/tasks/work/release", new { text = "blocked" });
+        Assert.Equal(HttpStatusCode.OK, holder.StatusCode);
+        Assert.Equal("work", await Next("agent-b"));
+    }
+
+    [Fact]
+    public async Task Only_the_holder_can_complete_and_a_completed_task_is_not_offered_again()
+    {
+        await Create("once");
+        Assert.Equal("once", await Next("agent-a"));
+
+        Assert.Equal(HttpStatusCode.Conflict, (await _fixture.As("agent-b").PostAsync("/tasks/once/complete", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _fixture.As("agent-a").PostAsync("/tasks/once/complete", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await _fixture.As("agent-a").PostAsync("/tasks/once/complete", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Claim("agent-b", "once")).StatusCode);
+        Assert.Null(await Next("agent-b"));
+    }
+
+    [Fact]
+    public async Task A_handoff_can_be_read_by_id_and_both_steps_are_audited()
+    {
+        await Create("pass-on");
+        var create = await _fixture.As("agent-a").PostAsJsonAsync("/tasks/pass-on/handoffs",
+            new { to = "agent-b", payload = "result: 42" });
+        create.EnsureSuccessStatusCode();
+        var id = (await create.Content.ReadFromJsonAsync<HandoffCreated>())!.HandoffId;
+
+        var read = await _fixture.As("agent-b").GetAsync($"/handoffs/{id}");
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        Assert.Contains("result: 42", await read.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.NotFound, (await _fixture.As("agent-b").GetAsync("/handoffs/999999")).StatusCode);
+        Assert.Equal(1, await AuditCount("pass-on", "handoff_create"));
+        Assert.Equal(1, await AuditCount("pass-on", "handoff_read"));
+    }
+
+    private sealed record HandoffCreated(long HandoffId);
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    [InlineData(86_401)]
+    public async Task A_lease_outside_the_allowed_range_is_rejected(int seconds)
+    {
+        var response = await _fixture.As("agent-a").PostAsJsonAsync("/tasks/next", new { leaseSeconds = seconds });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Claiming_an_unknown_task_is_refused()
+    {
+        Assert.Equal(HttpStatusCode.Conflict, (await Claim("agent-a", "nothing-here")).StatusCode);
+    }
 }
