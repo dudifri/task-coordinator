@@ -132,6 +132,15 @@ To limit where it listens, set `API_BIND` in `.env`: `127.0.0.1` for this machin
 address of this machine (it is then not reachable on `127.0.0.1`). The firewall of the machine may need to
 allow the port.
 
+## Look at the data
+
+The database is published on `127.0.0.1,14330` (not 1433, which a locally installed SQL Server uses).
+Connect with SSMS or `sqlcmd` as `sa`, with `SA_PASSWORD` from `.env`, and trust the server certificate.
+`DB_PORT` and `DB_BIND` in `.env` change the address. `sa` can change anything, so keep it on this machine.
+
+The containers restart by themselves (`restart: unless-stopped`), for example after a reboot once Docker
+is running.
+
 ## Run without Docker
 
 1. Create the database: run the scripts in `sql/` in numeric order with `sqlcmd`.
