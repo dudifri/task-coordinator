@@ -74,6 +74,12 @@ keys; never in a file that is committed. The same applies to the database connec
 
 Requires Docker with Compose, on an x86-64 machine (SQL Server has no ARM image).
 
+**In one step:** run `./start.ps1` in PowerShell (Windows PowerShell 5.1 or PowerShell 7). It checks that
+Docker is running, creates `.env` with random passwords and API keys if there is none (an existing `.env` is
+never changed), starts everything, and sends a real create / next / complete check. CI runs it on every change.
+
+**Or by hand:**
+
 1. Copy `.env.example` to `.env` and fill in the values.
 2. `docker compose up`
 

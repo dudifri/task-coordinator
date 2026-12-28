@@ -58,3 +58,20 @@ jobs:
       - name: Logs
         if: failure()
         run: docker compose logs
+
+  # The one-step start script, as a new user would run it: no .env yet, then once more.
+  quick-start:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: First run creates .env and starts everything
+        run: pwsh -NoProfile -File ./start.ps1
+      - name: A second run keeps .env and the data
+        run: |
+          cp .env /tmp/env-before
+          pwsh -NoProfile -File ./start.ps1
+          cmp .env /tmp/env-before
+      - name: Logs
+        if: failure()
+        run: docker compose logs
