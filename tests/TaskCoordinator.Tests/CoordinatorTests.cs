@@ -244,6 +244,93 @@ public sealed class CoordinatorTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    private async Task CreateWithLimit(string id, int? maxAttempts)
+    {
+        var response = await _fixture.As("owner").PostAsJsonAsync("/tasks", new { id, maxAttempts });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+    }
+
+    private async Task GiveUp(string agent, string id) =>
+        (await _fixture.As(agent).PostAsJsonAsync($"/tasks/{id}/release", new { text = "could not finish" }))
+            .EnsureSuccessStatusCode();
+
+    private async Task<string?> EffectiveState(string id)
+    {
+        await using var connection = await _fixture.OpenDatabase();
+        await using var command = new SqlCommand("SELECT effective_state FROM coord.task_state WHERE task_id = @t", connection);
+        command.Parameters.AddWithValue("@t", id);
+        return (string?)await command.ExecuteScalarAsync();
+    }
+
+    [Fact]
+    public async Task A_task_is_not_offered_again_after_its_attempts_are_used_up()
+    {
+        await CreateWithLimit("flaky", maxAttempts: 2);
+        Assert.Equal("flaky", await Next("agent-a"));
+        await GiveUp("agent-a", "flaky");
+        Assert.Equal(HttpStatusCode.OK, (await Claim("agent-b", "flaky")).StatusCode);
+        await GiveUp("agent-b", "flaky");
+
+        Assert.Equal("failed", await EffectiveState("flaky"));
+        Assert.Equal(HttpStatusCode.Conflict, (await Claim("agent-a", "flaky")).StatusCode);
+        Assert.Null(await Next("agent-a"));
+    }
+
+    [Fact]
+    public async Task A_task_whose_lease_keeps_expiring_ends_up_failed()
+    {
+        await CreateWithLimit("hung", maxAttempts: 2);
+        Assert.Equal(HttpStatusCode.OK, (await Claim("agent-a", "hung", seconds: 1)).StatusCode);
+        await Task.Delay(TimeSpan.FromSeconds(1.5));
+        Assert.Equal(HttpStatusCode.OK, (await Claim("agent-b", "hung", seconds: 1)).StatusCode);
+        await Task.Delay(TimeSpan.FromSeconds(1.5));
+
+        Assert.Equal("failed", await EffectiveState("hung"));
+        Assert.Equal(HttpStatusCode.Conflict, (await Claim("agent-a", "hung")).StatusCode);
+        Assert.Null(await Next("agent-a"));
+    }
+
+    [Fact]
+    public async Task The_default_limit_is_three_attempts()
+    {
+        await Create("default-limit");
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            Assert.Equal("default-limit", await Next("agent-a"));
+            await GiveUp("agent-a", "default-limit");
+        }
+        Assert.Null(await Next("agent-a"));
+        Assert.Equal("failed", await EffectiveState("default-limit"));
+    }
+
+    [Fact]
+    public async Task The_owner_can_give_a_failed_task_a_fresh_set_of_attempts()
+    {
+        await CreateWithLimit("retry-me", maxAttempts: 1);
+        Assert.Equal("retry-me", await Next("agent-a"));
+        await GiveUp("agent-a", "retry-me");
+        Assert.Null(await Next("agent-a"));
+
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await _fixture.As("agent-a").PostAsJsonAsync("/tasks/retry-me/retry", new { text = "please" })).StatusCode);
+        (await _fixture.As("owner").PostAsJsonAsync("/tasks/retry-me/retry", new { text = "bug fixed" })).EnsureSuccessStatusCode();
+        Assert.Equal(1, await AuditCount("retry-me", "retry"));
+        Assert.Equal("retry-me", await Next("agent-b"));
+
+        // A task that is not failed cannot be reset: that would hide a running attempt.
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await _fixture.As("owner").PostAsJsonAsync("/tasks/retry-me/retry", new { text = "again" })).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(11)]
+    public async Task The_attempt_limit_must_be_between_1_and_10(int limit)
+    {
+        var response = await _fixture.As("owner").PostAsJsonAsync("/tasks", new { id = "bad-limit", maxAttempts = limit });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
     [Fact]
     public async Task Claiming_an_unknown_task_is_refused()
     {
