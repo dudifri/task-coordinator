@@ -21,6 +21,7 @@ See [LICENSE](LICENSE).
 | Traceability | Audit log of state changes, with timeline views |
 | Next task | Highest priority task that is approved and whose parent is done |
 | Heartbeat | The holder of a task extends its lease |
+| Claim token | Each claim gets a new token; heartbeat, complete and release need it, so a worker whose claim was replaced cannot act, even if it shares a key with the new holder |
 | Retry limit | A task can be claimed 3 times by default (1 to 10); then it is "failed" and only the owner can retry it |
 | Owner notifications | A task that waits for an approval is sent to the owner's webhook; delivery is retried and survives restarts |
 | Handoffs | One agent leaves a result for a named agent; only that agent reads it, by ID |
@@ -40,6 +41,20 @@ The rules live in the database, so every client is bound by them.
 ## Roadmap
 
 1. Notify the owner when a task fails (the same outbox and sender; a new event).
+
+## Claim tokens
+
+`POST /tasks/next` and `POST /tasks/{id}/claim` return a `claimToken`. Keep it, and send it with every
+later action on that task:
+
+| Request | Body |
+| --- | --- |
+| `POST /tasks/{id}/heartbeat` | `{"leaseSeconds": 60, "claimToken": "..."}` |
+| `POST /tasks/{id}/complete` | `{"claimToken": "..."}` |
+| `POST /tasks/{id}/release` | `{"text": "why", "claimToken": "..."}` |
+
+Without a token the answer is 400. With the token of an earlier claim it is 409, and the worker should
+stop working on the task.
 
 ## Notifications
 
@@ -99,7 +114,8 @@ curl -X POST http://127.0.0.1:8080/tasks/next -H "X-Api-Key: <agent key>" \
 
 The data is kept between runs. `docker compose down -v` deletes it. SQL Server keeps the
 `sa` password it was first started with, so delete the data if you change it. The setup does
-not upgrade an existing database when the scripts in `sql/` change.
+not upgrade an existing database when the scripts in `sql/` change: run the new scripts on it yourself
+(with `sqlcmd`, as shown at the top of each file), or delete the data.
 
 ## Run without Docker
 
