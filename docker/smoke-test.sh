@@ -1,7 +1,9 @@
 #!/bin/bash
 # Sends real requests to a running stack. Needs OWNER_API_KEY and AGENT_API_KEY.
 set -euo pipefail
-base="http://127.0.0.1:${API_PORT:-8080}"
+address="${API_BIND:-127.0.0.1}"
+[[ "$address" == "0.0.0.0" ]] && address="127.0.0.1"
+base="http://$address:${API_PORT:-8080}"
 id="smoke-$(date +%s)"
 # A priority above normal tasks, so "next" returns this one.
 curl -sSf --retry 30 --retry-delay 2 --retry-all-errors -X POST "$base/tasks" \
