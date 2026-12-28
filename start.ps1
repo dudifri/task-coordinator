@@ -87,11 +87,13 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
 if (-not (Test-Command { docker compose version })) { Fail 'Docker Compose is missing. Update Docker Desktop.' }
 if (-not (Test-Command { docker info })) { Fail 'Docker is installed but not running. Start Docker Desktop, wait until it is ready, and run this script again.' }
 
-Write-Host 'Starting (the first start downloads images and takes a few minutes) ...'
-# Docker writes its progress to stderr; in Windows PowerShell 5.1 that must not count as an error.
+Write-Host 'Starting. The first start downloads several GB of images: from a few minutes to half an hour,'
+Write-Host 'depending on the connection. The output below can look stuck for a while; it is not.'
+# Docker writes its progress to stderr. Turning each line into plain text keeps Windows PowerShell 5.1
+# from showing it as a red error block, and the exit code of docker is still the one we check.
 $previous = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
-& docker compose up -d --build
+& docker compose up -d --build 2>&1 | ForEach-Object { "$_" }
 $composeExit = $LASTEXITCODE
 $ErrorActionPreference = $previous
 if ($composeExit -ne 0) { Fail 'docker compose up failed. See the messages above; "docker compose logs" shows more.' }
