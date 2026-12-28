@@ -212,6 +212,28 @@ public sealed class CoordinatorTests : IAsyncLifetime
 
     private sealed record HandoffCreated(long HandoffId);
 
+    [Fact]
+    public async Task Only_the_recipient_can_read_a_handoff()
+    {
+        await Create("private-note");
+        var create = await _fixture.As("agent-a").PostAsJsonAsync("/tasks/private-note/handoffs",
+            new { to = "agent-b", payload = "for agent-b only" });
+        var id = (await create.Content.ReadFromJsonAsync<HandoffCreated>())!.HandoffId;
+
+        // Everyone else gets the same answer as for an ID that does not exist.
+        foreach (var other in new[] { "agent-a", "owner" })
+            Assert.Equal(HttpStatusCode.NotFound, (await _fixture.As(other).GetAsync($"/handoffs/{id}")).StatusCode);
+
+        // The refusals did not mark the handoff as read, and they are audited.
+        Assert.Equal(0, await AuditCount("private-note", "handoff_read"));
+        Assert.Equal(2, await AuditCount("private-note", "handoff_read_denied"));
+
+        var recipient = await _fixture.As("agent-b").GetAsync($"/handoffs/{id}");
+        Assert.Equal(HttpStatusCode.OK, recipient.StatusCode);
+        Assert.Contains("for agent-b only", await recipient.Content.ReadAsStringAsync());
+        Assert.Equal(1, await AuditCount("private-note", "handoff_read"));
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-5)]

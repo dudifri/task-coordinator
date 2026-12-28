@@ -17,7 +17,7 @@ Docker Compose setup.
 | Traceability | Audit log of state changes, with timeline views |
 | Next task | Highest priority task that is approved and whose parent is done |
 | Heartbeat | The holder of a task extends its lease |
-| Handoffs | One agent leaves a result, the next reads it by ID |
+| Handoffs | One agent leaves a result for a named agent; only that agent reads it, by ID |
 
 ## Design
 
