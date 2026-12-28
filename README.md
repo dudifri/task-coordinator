@@ -3,8 +3,12 @@
 A small coordinator that lets several agents, on several machines, share a queue of tasks
 without doing the same work twice and without acting before a human approves.
 
-**Status: work in progress.** SQL Server core, ASP.NET Core API, integration tests and a
-Docker Compose setup.
+**Status: complete for its planned scope.** A portfolio project: SQL Server core, ASP.NET Core API,
+integration tests, a Docker Compose setup, and CI. Ideas not built: a notification when a task fails, and
+email as a second notification channel.
+
+**Licence: all rights reserved.** The code is published for reading only, as a sample of the author's work.
+It is not offered for use. See [LICENSE](LICENSE).
 
 ## What it does
 
