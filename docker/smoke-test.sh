@@ -10,9 +10,9 @@ curl -sSf --retry 30 --retry-delay 2 --retry-all-errors -X POST "$base/tasks" \
   -H "X-Api-Key: $OWNER_API_KEY" -H "Content-Type: application/json" \
   -d "{\"id\":\"$id\",\"priority\":1000000}" > /dev/null
 next=$(curl -sSf -X POST "$base/tasks/next" \
-  -H "X-Api-Key: $AGENT_API_KEY" -H "Content-Type: application/json" -d '{"leaseSeconds":60}')
+  -H "X-Api-Key: $AGENT_API_KEY" -H "X-Station: smoke-test" -H "Content-Type: application/json" -d '{"leaseSeconds":60}')
 [[ "$next" == *"$id"* ]] || { echo "Unexpected answer: $next" >&2; exit 1; }
 token=$(sed -n 's/.*"claimToken":"\([^"]*\)".*/\1/p' <<< "$next")
-curl -sSf -X POST "$base/tasks/$id/complete" -H "X-Api-Key: $AGENT_API_KEY" \
+curl -sSf -X POST "$base/tasks/$id/complete" -H "X-Api-Key: $AGENT_API_KEY" -H "X-Station: smoke-test" \
   -H "Content-Type: application/json" -d "{\"claimToken\":\"$token\"}"
 echo "Smoke test passed."

@@ -56,6 +56,12 @@ later action on that task:
 Without a token the answer is 400. With the token of an earlier claim it is 409, and the worker should
 stop working on the task.
 
+## Which machine did it
+
+Every agent request must carry `X-Station: <name>` (up to 64 letters, digits, `-` and `_`): the name of the
+machine the agent runs on. Without it the answer is 400. The owner may send it. The audit log keeps it in
+`reported_station`, next to the key's name. It is what the client says about itself: good for tracing, not a proof of identity.
+
 ## Notifications
 
 A task created with an approval nobody has granted yet queues an `approval_needed` message in the
@@ -108,7 +114,7 @@ This starts SQL Server, creates the database from `sql/`, and serves the API on
 ```sh
 curl -X POST http://127.0.0.1:8080/tasks -H "X-Api-Key: <owner key>" \
   -H "Content-Type: application/json" -d '{"id":"first-task"}'
-curl -X POST http://127.0.0.1:8080/tasks/next -H "X-Api-Key: <agent key>" \
+curl -X POST http://127.0.0.1:8080/tasks/next -H "X-Api-Key: <agent key>" -H "X-Station: <machine name>" \
   -H "Content-Type: application/json" -d '{"leaseSeconds":60}'
 ```
 
