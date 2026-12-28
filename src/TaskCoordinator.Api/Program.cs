@@ -4,6 +4,7 @@ using TaskCoordinator.Api;
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<ApiKeys>();
 builder.Services.AddSingleton<Database>();
+builder.Services.AddHttpContextAccessor();
 // RemoveAllLoggers: the HTTP client would otherwise log every request address, and the webhook address
 // is a secret (a chat service puts its token in the path).
 builder.Services.AddHttpClient(NotificationSender.ClientName, c => c.Timeout = TimeSpan.FromSeconds(10))
@@ -17,6 +18,23 @@ app.Use(async (http, next) =>
     var client = http.RequestServices.GetRequiredService<ApiKeys>().Find(http.Request.Headers[ApiKeys.Header]);
     if (client is null) { http.Response.StatusCode = StatusCodes.Status401Unauthorized; return; }
     http.Items[nameof(Client)] = client;
+
+    // The machine the caller says it runs on, for the audit log only. Agents must say; the owner may.
+    var station = http.Request.Headers[Database.StationHeader].ToString();
+    if (station.Length > 0)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(station, @"^[A-Za-z0-9_-]{1,64}\z"))
+        {
+            await BadRequest("invalid_station").ExecuteAsync(http);
+            return;
+        }
+        http.Items[Database.StationHeader] = station;
+    }
+    else if (client.Role != "owner")
+    {
+        await BadRequest("station_required").ExecuteAsync(http);
+        return;
+    }
     try { await next(); }
     catch (SqlException e) when (e.Number is 2627 or 2601)
     {

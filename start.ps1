@@ -118,7 +118,7 @@ for ($attempt = 1; $attempt -le 90 -and -not $created; $attempt++) {
 }
 if (-not $created) { Fail "The API did not answer at $base in time. Run 'docker compose logs' to see why." }
 
-$agent = @{ 'X-Api-Key' = $settings['AGENT_API_KEY'] }
+$agent = @{ 'X-Api-Key' = $settings['AGENT_API_KEY']; 'X-Station' = 'quick-start' }
 $next = Invoke-RestMethod -Method Post -Uri "$base/tasks/next" -Headers $agent -ContentType 'application/json' -Body '{"leaseSeconds":60}'
 if ($next.taskId -ne $id) { Fail "Unexpected answer from /tasks/next: $($next | ConvertTo-Json -Compress)" }
 Invoke-RestMethod -Method Post -Uri "$base/tasks/$id/complete" -Headers $agent -ContentType 'application/json' `
