@@ -1,8 +1,11 @@
 using System.Net.Http.Json;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace TaskCoordinator.Tests;
 
@@ -16,8 +19,14 @@ public sealed class CoordinatorFixture : IAsyncLifetime
     private WebApplicationFactory<Program> _factory = null!;
 
     /// <param name="extraSettings">Extra configuration for the API under test, such as the notification webhook.</param>
-    public CoordinatorFixture(IReadOnlyDictionary<string, string?>? extraSettings = null) =>
+    public CoordinatorFixture(IReadOnlyDictionary<string, string?>? extraSettings = null,
+        Microsoft.Extensions.Logging.ILoggerProvider? logProvider = null)
+    {
         _extraSettings = extraSettings ?? new Dictionary<string, string?>();
+        _logProvider = logProvider;
+    }
+
+    private readonly Microsoft.Extensions.Logging.ILoggerProvider? _logProvider;
 
     public async Task InitializeAsync()
     {
@@ -50,6 +59,7 @@ public sealed class CoordinatorFixture : IAsyncLifetime
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             foreach (var (key, value) in settings) b.UseSetting(key, value);
+            if (_logProvider is not null) b.ConfigureLogging(l => l.AddProvider(_logProvider));
         });
     }
 

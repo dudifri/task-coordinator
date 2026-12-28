@@ -19,6 +19,8 @@ public sealed class FakeWebhook : IAsyncDisposable
 {
     private readonly WebApplication _app;
     private int _failuresLeft;
+    // Shaped like a chat service address: the secret is part of the path.
+    public const string SecretPath = "/bot123456:SECRET-TOKEN-VALUE/sendMessage";
     public ConcurrentQueue<JsonElement> Received { get; } = new();
     public int Calls;
     public string Url { get; }
@@ -30,7 +32,7 @@ public sealed class FakeWebhook : IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         _app = builder.Build();
-        _app.MapPost("/hook", async (HttpContext http) =>
+        _app.MapPost(SecretPath, async (HttpContext http) =>
         {
             Interlocked.Increment(ref Calls);
             if (Interlocked.Decrement(ref _failuresLeft) >= 0) return Results.StatusCode(500);
@@ -39,7 +41,7 @@ public sealed class FakeWebhook : IAsyncDisposable
         });
         _app.Start();
         Url = _app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!
-            .Addresses.First() + "/hook";
+            .Addresses.First() + SecretPath;
     }
 
     public ValueTask DisposeAsync() => _app.DisposeAsync();
@@ -58,6 +60,20 @@ public sealed class NotificationTests : IAsyncLifetime
         if (_webhook is not null) await _webhook.DisposeAsync();
     }
 
+    private sealed class CapturingLogger : ILoggerProvider, ILogger
+    {
+        public ConcurrentQueue<string> Lines { get; } = new();
+        public ILogger CreateLogger(string categoryName) => this;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) =>
+            Lines.Enqueue(formatter(state, exception) + " " + exception);
+        public void Dispose() { }
+    }
+
+    private readonly CapturingLogger _logs = new();
+
     private async Task Start(FakeWebhook? webhook, int maxAttempts = 5)
     {
         _webhook = webhook!;
@@ -68,7 +84,7 @@ public sealed class NotificationTests : IAsyncLifetime
             ["Notifications:MaxAttempts"] = maxAttempts.ToString(),
         };
         if (webhook is not null) settings["Notifications:WebhookUrl"] = webhook.Url;
-        _fixture = new CoordinatorFixture(settings);
+        _fixture = new CoordinatorFixture(settings, _logs);
         await _fixture.InitializeAsync();
     }
 
@@ -155,6 +171,18 @@ public sealed class NotificationTests : IAsyncLifetime
         Assert.False(row.Sent);
         await Task.Delay(TimeSpan.FromSeconds(3));
         Assert.Equal(2, webhook.Calls);
+    }
+
+    [Fact]
+    public async Task The_webhook_address_never_appears_in_logs()
+    {
+        await using var webhook = new FakeWebhook(failFirst: 1);
+        await Start(webhook);
+        await Create("quiet-logs", approvalId: "ok-4");
+        await Eventually(async () => (await Row("quiet-logs"))?.Sent == true);
+
+        Assert.NotEmpty(_logs.Lines);
+        Assert.DoesNotContain(_logs.Lines, line => line.Contains("SECRET-TOKEN-VALUE"));
     }
 
     [Fact]
