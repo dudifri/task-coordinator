@@ -56,7 +56,6 @@ keys; never in a file that is committed. The same applies to the database connec
 
 - Notifications are delivered at least once: if the receiver gets a message but its answer is lost, the same
   message arrives again. Messages are not signed, so the receiver cannot prove who sent them.
-
 - API keys are read from configuration; there is no key rotation.
 - Anyone with direct database access bypasses the API identity.
 - Orchestration of the agents themselves is manual; this project only coordinates tasks.
