@@ -17,6 +17,7 @@ Docker Compose setup.
 | Traceability | Audit log of state changes, with timeline views |
 | Next task | Highest priority task that is approved and whose parent is done |
 | Heartbeat | The holder of a task extends its lease |
+| Retry limit | A task can be claimed 3 times by default (1 to 10); then it is "failed" and only the owner can retry it |
 | Handoffs | One agent leaves a result for a named agent; only that agent reads it, by ID |
 
 ## Design
@@ -33,8 +34,7 @@ The rules live in the database, so every client is bound by them.
 
 ## Roadmap
 
-1. Retry limit for tasks that keep failing.
-2. Notify the owner when a task is waiting for approval.
+1. Notify the owner when a task is waiting for approval.
 
 ## Known limitations
 

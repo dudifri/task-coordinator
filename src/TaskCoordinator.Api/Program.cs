@@ -85,8 +85,10 @@ app.MapGet("/handoffs/{handoffId:long}", async (long handoffId, HttpContext http
 owner.MapPost("/tasks", async (NewTask body, Database db, CancellationToken ct) =>
 {
     if (!ValidId(body.Id)) return BadRequest("invalid_id");
+    if (body.MaxAttempts is < 1 or > 10) return BadRequest("invalid_max_attempts");
     await db.Call("coord.seed_task", ct, ("@task_id", body.Id), ("@parent_task_id", body.ParentId),
-        ("@requires_approval_id", body.ApprovalId), ("@priority", body.Priority));
+        ("@requires_approval_id", body.ApprovalId), ("@priority", body.Priority),
+        ("@max_attempts", body.MaxAttempts));
     return Results.Created($"/tasks/{body.Id}", new { taskId = body.Id });
 });
 
@@ -117,10 +119,18 @@ owner.MapPost("/tasks/{id}/resume", async (string id, Reason body, HttpContext h
     return Results.Ok(rows);
 });
 
+owner.MapPost("/tasks/{id}/retry", async (string id, Reason body, HttpContext http, Database db, CancellationToken ct) =>
+{
+    if (!ValidId(id) || string.IsNullOrWhiteSpace(body.Text)) return BadRequest("invalid_input");
+    var row = (await db.Call("coord.retry_task", ct,
+        ("@task_id", id), ("@reason", body.Text), ("@actor", Caller(http).Name)))[0];
+    return (bool)row["retried"]! ? Results.Ok() : Results.Conflict(new { error = "task_not_failed" });
+});
+
 app.Run();
 
 public sealed record Lease(int LeaseSeconds);
 public sealed record Reason(string Text);
 public sealed record Handoff(string To, string? Payload);
-public sealed record NewTask(string Id, string? ParentId, string? ApprovalId, int Priority = 0);
+public sealed record NewTask(string Id, string? ParentId, string? ApprovalId, int Priority = 0, int? MaxAttempts = null);
 public partial class Program;
