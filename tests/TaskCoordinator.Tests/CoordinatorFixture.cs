@@ -63,10 +63,14 @@ public sealed class CoordinatorFixture : IAsyncLifetime
         });
     }
 
-    public HttpClient As(string name)
+    /// <param name="station">The X-Station header. Agents must send one, so they get a default;
+    /// pass an empty string to send none.</param>
+    public HttpClient As(string name, string? station = null)
     {
         var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Api-Key", "test-" + name);
+        station ??= name == "owner" ? "" : "test-station";
+        if (station.Length > 0) client.DefaultRequestHeaders.Add("X-Station", station);
         return client;
     }
 
