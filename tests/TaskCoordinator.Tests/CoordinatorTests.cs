@@ -20,15 +20,33 @@ public sealed class CoordinatorTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
     }
 
+    // The token of the latest claim of each task, as the agent that made it would keep it.
+    private readonly Dictionary<string, Guid?> _tokens = new();
+
     private async Task<string?> Next(string agent)
     {
         var response = await _fixture.As(agent).PostAsJsonAsync("/tasks/next", Lease);
         if (response.StatusCode == HttpStatusCode.NoContent) return null;
         response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<NextResponse>())!.TaskId;
+        var next = (await response.Content.ReadFromJsonAsync<NextResponse>())!;
+        _tokens[next.TaskId] = next.ClaimToken;
+        return next.TaskId;
     }
 
-    private sealed record NextResponse(string TaskId);
+    private sealed record NextResponse(string TaskId, Guid? ClaimToken);
+    private sealed record ClaimResponse(Guid? ClaimToken);
+
+    private Task<HttpResponseMessage> Heartbeat(string agent, string id, Guid? claimToken = null) =>
+        _fixture.As(agent).PostAsJsonAsync($"/tasks/{id}/heartbeat",
+            new { leaseSeconds = 60, claimToken = claimToken ?? _tokens.GetValueOrDefault(id) });
+
+    private Task<HttpResponseMessage> Complete(string agent, string id, Guid? claimToken = null) =>
+        _fixture.As(agent).PostAsJsonAsync($"/tasks/{id}/complete",
+            new { claimToken = claimToken ?? _tokens.GetValueOrDefault(id) });
+
+    private Task<HttpResponseMessage> Release(string agent, string id, string text, Guid? claimToken = null) =>
+        _fixture.As(agent).PostAsJsonAsync($"/tasks/{id}/release",
+            new { text, claimToken = claimToken ?? _tokens.GetValueOrDefault(id) });
 
     [Fact]
     public async Task Concurrent_claims_have_exactly_one_winner()
@@ -51,7 +69,7 @@ public sealed class CoordinatorTests : IAsyncLifetime
         Assert.Equal("low", await Next("agent-b"));
         Assert.Null(await Next("agent-b"));
 
-        (await _fixture.As("agent-a").PostAsync("/tasks/high/complete", null)).EnsureSuccessStatusCode();
+        (await Complete("agent-a", "high")).EnsureSuccessStatusCode();
         Assert.Equal("child", await Next("agent-b"));
     }
 
@@ -93,9 +111,9 @@ public sealed class CoordinatorTests : IAsyncLifetime
         await Create("long");
         Assert.Equal("long", await Next("agent-a"));
 
-        var other = await _fixture.As("agent-b").PostAsJsonAsync("/tasks/long/heartbeat", Lease);
+        var other = await Heartbeat("agent-b", "long");
         Assert.Equal(HttpStatusCode.Conflict, other.StatusCode);
-        var holder = await _fixture.As("agent-a").PostAsJsonAsync("/tasks/long/heartbeat", Lease);
+        var holder = await Heartbeat("agent-a", "long");
         Assert.Equal(HttpStatusCode.OK, holder.StatusCode);
     }
 
@@ -106,8 +124,13 @@ public sealed class CoordinatorTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
-    private async Task<HttpResponseMessage> Claim(string agent, string id, int seconds = 60) =>
-        await _fixture.As(agent).PostAsJsonAsync($"/tasks/{id}/claim", new { leaseSeconds = seconds });
+    private async Task<HttpResponseMessage> Claim(string agent, string id, int seconds = 60)
+    {
+        var response = await _fixture.As(agent).PostAsJsonAsync($"/tasks/{id}/claim", new { leaseSeconds = seconds });
+        if (response.IsSuccessStatusCode)
+            _tokens[id] = (await response.Content.ReadFromJsonAsync<ClaimResponse>())!.ClaimToken;
+        return response;
+    }
 
     private async Task<int> AuditCount(string taskId, string action)
     {
@@ -129,6 +152,40 @@ public sealed class CoordinatorTests : IAsyncLifetime
         await Task.Delay(TimeSpan.FromSeconds(1.5));
         Assert.Equal(HttpStatusCode.OK, (await Claim("agent-b", "stuck")).StatusCode);
         Assert.Equal(1, await AuditCount("stuck", "lease_expired"));
+    }
+
+    // Two workers can share one API key, so the name alone does not say who holds a task.
+    [Fact]
+    public async Task A_worker_whose_claim_was_replaced_cannot_act_even_with_the_same_key()
+    {
+        await Create("shared");
+        Assert.Equal(HttpStatusCode.OK, (await Claim("agent-a", "shared", seconds: 1)).StatusCode);
+        var stale = _tokens["shared"];
+        await Task.Delay(TimeSpan.FromSeconds(1.5));
+        Assert.Equal(HttpStatusCode.OK, (await Claim("agent-a", "shared")).StatusCode);
+        var current = _tokens["shared"];
+
+        Assert.NotNull(current);
+        Assert.NotEqual(stale, current);
+        Assert.Equal(HttpStatusCode.Conflict, (await Heartbeat("agent-a", "shared", stale)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Release("agent-a", "shared", "giving up", stale)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Complete("agent-a", "shared", stale)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Complete("agent-a", "shared", current)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_claim_token_is_required_to_act_on_a_task()
+    {
+        await Create("strict");
+        Assert.Equal("strict", await Next("agent-a"));
+        var agent = _fixture.As("agent-a");
+
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await agent.PostAsJsonAsync("/tasks/strict/heartbeat", Lease)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await agent.PostAsJsonAsync("/tasks/strict/release", new { text = "no token" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await agent.PostAsJsonAsync("/tasks/strict/complete", new { })).StatusCode);
     }
 
     [Fact]
@@ -170,12 +227,12 @@ public sealed class CoordinatorTests : IAsyncLifetime
         await Create("work");
         Assert.Equal("work", await Next("agent-a"));
 
-        var other = await _fixture.As("agent-b").PostAsJsonAsync("/tasks/work/release", new { text = "mine now" });
+        var other = await Release("agent-b", "work", "mine now");
         Assert.Equal(HttpStatusCode.Conflict, other.StatusCode);
-        var empty = await _fixture.As("agent-a").PostAsJsonAsync("/tasks/work/release", new { text = " " });
+        var empty = await Release("agent-a", "work", " ");
         Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
 
-        var holder = await _fixture.As("agent-a").PostAsJsonAsync("/tasks/work/release", new { text = "blocked" });
+        var holder = await Release("agent-a", "work", "blocked");
         Assert.Equal(HttpStatusCode.OK, holder.StatusCode);
         Assert.Equal("work", await Next("agent-b"));
     }
@@ -186,9 +243,9 @@ public sealed class CoordinatorTests : IAsyncLifetime
         await Create("once");
         Assert.Equal("once", await Next("agent-a"));
 
-        Assert.Equal(HttpStatusCode.Conflict, (await _fixture.As("agent-b").PostAsync("/tasks/once/complete", null)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await _fixture.As("agent-a").PostAsync("/tasks/once/complete", null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await _fixture.As("agent-a").PostAsync("/tasks/once/complete", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Complete("agent-b", "once")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Complete("agent-a", "once")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Complete("agent-a", "once")).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await Claim("agent-b", "once")).StatusCode);
         Assert.Null(await Next("agent-b"));
     }
@@ -251,8 +308,7 @@ public sealed class CoordinatorTests : IAsyncLifetime
     }
 
     private async Task GiveUp(string agent, string id) =>
-        (await _fixture.As(agent).PostAsJsonAsync($"/tasks/{id}/release", new { text = "could not finish" }))
-            .EnsureSuccessStatusCode();
+        (await Release(agent, id, "could not finish")).EnsureSuccessStatusCode();
 
     private async Task<string?> EffectiveState(string id)
     {
