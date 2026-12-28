@@ -12,7 +12,12 @@ public sealed class CoordinatorFixture : IAsyncLifetime
     private readonly string _server = Environment.GetEnvironmentVariable("COORDINATOR_TEST_SQL")
         ?? throw new InvalidOperationException("Set COORDINATOR_TEST_SQL to a SQL Server connection string.");
     private readonly string _database = "coord_test_" + Guid.NewGuid().ToString("N")[..8];
+    private readonly IReadOnlyDictionary<string, string?> _extraSettings;
     private WebApplicationFactory<Program> _factory = null!;
+
+    /// <param name="extraSettings">Extra configuration for the API under test, such as the notification webhook.</param>
+    public CoordinatorFixture(IReadOnlyDictionary<string, string?>? extraSettings = null) =>
+        _extraSettings = extraSettings ?? new Dictionary<string, string?>();
 
     public async Task InitializeAsync()
     {
@@ -41,6 +46,7 @@ public sealed class CoordinatorFixture : IAsyncLifetime
             settings[$"Clients:{i}:Role"] = clients[i].Item2;
             settings[$"Clients:{i}:Key"] = "test-" + clients[i].Item1;
         }
+        foreach (var (key, value) in _extraSettings) settings[key] = value;
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             foreach (var (key, value) in settings) b.UseSetting(key, value);
