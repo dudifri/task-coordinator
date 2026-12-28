@@ -49,6 +49,13 @@ jobs:
         run: |
           set -a; . ./.env; set +a
           bash docker/smoke-test.sh
+      - name: The database is reachable from this machine only, and services restart by themselves
+        run: |
+          timeout 5 bash -c '</dev/tcp/127.0.0.1/14330'
+          ! timeout 5 bash -c "</dev/tcp/$(hostname -I | awk '{print $1}')/14330"
+          for service in db api; do
+            test "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' $(docker compose ps -q $service))" = unless-stopped
+          done
       - name: A second start keeps the database
         run: |
           docker compose down
