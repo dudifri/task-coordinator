@@ -78,6 +78,10 @@ Requires Docker with Compose, on an x86-64 machine (SQL Server has no ARM image)
 Docker is running, creates `.env` with random passwords and API keys if there is none (an existing `.env` is
 never changed), starts everything, and sends a real create / next / complete check. CI runs it on every change.
 
+The first start downloads several GB of images: from a few minutes to half an hour, depending on the
+connection. On a new Docker Desktop installation a "Welcome" window may ask you to sign in; the project ran
+without signing in when tested.
+
 **Or by hand:**
 
 1. Copy `.env.example` to `.env` and fill in the values.
