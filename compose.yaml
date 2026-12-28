@@ -8,6 +8,11 @@ services:
       MSSQL_SA_PASSWORD: ${SA_PASSWORD:?Set SA_PASSWORD in .env (see .env.example)}
     volumes:
       - db-data:/var/opt/mssql
+    restart: unless-stopped
+    ports:
+      # For looking at the data with a SQL client. This machine only, unless DB_BIND says otherwise.
+      # Not 1433, so it does not collide with a SQL Server installed on the machine.
+      - "${DB_BIND:-127.0.0.1}:${DB_PORT:-14330}:1433"
     healthcheck:
       test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -b -Q 'SELECT 1'"]
       interval: 5s
@@ -31,6 +36,7 @@ services:
 
   api:
     build: .
+    restart: unless-stopped
     depends_on:
       db-init:
         condition: service_completed_successfully
