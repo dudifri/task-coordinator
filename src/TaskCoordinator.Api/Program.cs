@@ -4,7 +4,10 @@ using TaskCoordinator.Api;
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<ApiKeys>();
 builder.Services.AddSingleton<Database>();
-builder.Services.AddHttpClient(NotificationSender.ClientName, c => c.Timeout = TimeSpan.FromSeconds(10));
+// RemoveAllLoggers: the HTTP client would otherwise log every request address, and the webhook address
+// is a secret (a chat service puts its token in the path).
+builder.Services.AddHttpClient(NotificationSender.ClientName, c => c.Timeout = TimeSpan.FromSeconds(10))
+    .RemoveAllLoggers();
 builder.Services.AddHostedService<NotificationSender>();
 var app = builder.Build();
 
