@@ -18,6 +18,7 @@ Docker Compose setup.
 | Next task | Highest priority task that is approved and whose parent is done |
 | Heartbeat | The holder of a task extends its lease |
 | Retry limit | A task can be claimed 3 times by default (1 to 10); then it is "failed" and only the owner can retry it |
+| Owner notifications | A task that waits for an approval is sent to the owner's webhook; delivery is retried and survives restarts |
 | Handoffs | One agent leaves a result for a named agent; only that agent reads it, by ID |
 
 ## Design
@@ -34,9 +35,27 @@ The rules live in the database, so every client is bound by them.
 
 ## Roadmap
 
-1. Notify the owner when a task is waiting for approval.
+1. Notify the owner when a task fails (the same outbox and sender; a new event).
+
+## Notifications
+
+A task created with an approval nobody has granted yet queues an `approval_needed` message in the
+`coord.notifications` table, in the same transaction. The API sends queued messages as a JSON `POST`
+(`event`, `taskId`, `approvalId`, `createdAt`, `text`) to the address in `NOTIFY_WEBHOOK_URL`. If the
+receiver is down, the API tries again after 10 s, 20 s, 40 s and so on (at most an hour apart), and gives up
+after 8 attempts (an audit entry says so). Nothing is lost while the webhook is down or the API is restarted.
+
+Settings (environment variables, or the same names with `:` in a configuration file):
+`Notifications__WebhookUrl`, `Notifications__PollSeconds` (5), `Notifications__RetryBaseSeconds` (10),
+`Notifications__MaxAttempts` (8). With no URL, nothing is sent and messages wait in the table.
+
+The webhook address is a secret. Put it in `.env` (which git ignores), like the database passwords and API
+keys; never in a file that is committed. The same applies to the database connection string.
 
 ## Known limitations
+
+- Notifications are delivered at least once: if the receiver gets a message but its answer is lost, the same
+  message arrives again. Messages are not signed, so the receiver cannot prove who sent them.
 
 - API keys are read from configuration; there is no key rotation.
 - Anyone with direct database access bypasses the API identity.

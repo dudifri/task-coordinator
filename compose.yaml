@@ -42,6 +42,8 @@ services:
       Clients__1__Name: agent-1
       Clients__1__Role: agent
       Clients__1__Key: ${AGENT_API_KEY:?Set AGENT_API_KEY in .env}
+      # Empty means no notifications are sent (they wait in the database).
+      Notifications__WebhookUrl: ${NOTIFY_WEBHOOK_URL:-}
     ports:
       # Local machine only: the API speaks plain HTTP.
       - "127.0.0.1:${API_PORT:-8080}:8080"

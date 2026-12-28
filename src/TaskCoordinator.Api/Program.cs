@@ -4,6 +4,8 @@ using TaskCoordinator.Api;
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<ApiKeys>();
 builder.Services.AddSingleton<Database>();
+builder.Services.AddHttpClient(NotificationSender.ClientName, c => c.Timeout = TimeSpan.FromSeconds(10));
+builder.Services.AddHostedService<NotificationSender>();
 var app = builder.Build();
 
 // Every request needs a known API key; the caller's name and role come from it.
