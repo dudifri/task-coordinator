@@ -38,7 +38,9 @@ app.MapPost("/tasks/next", async (Lease body, HttpContext http, Database db, Can
     if (!ValidLease(body.LeaseSeconds)) return BadRequest("invalid_lease");
     var rows = await db.Call("coord.next_task", ct,
         ("@station", Caller(http).Name), ("@lease_seconds", body.LeaseSeconds));
-    return rows[0]["task_id"] is string id ? Results.Ok(new { taskId = id }) : Results.NoContent();
+    return rows[0]["task_id"] is string id
+        ? Results.Ok(new { taskId = id, claimToken = rows[0]["claim_token"] })
+        : Results.NoContent();
 });
 
 app.MapPost("/tasks/{id}/claim", async (string id, Lease body, HttpContext http, Database db, CancellationToken ct) =>
@@ -46,29 +48,35 @@ app.MapPost("/tasks/{id}/claim", async (string id, Lease body, HttpContext http,
     if (!ValidId(id) || !ValidLease(body.LeaseSeconds)) return BadRequest("invalid_input");
     var row = (await db.Call("coord.claim_task", ct,
         ("@task_id", id), ("@station", Caller(http).Name), ("@lease_seconds", body.LeaseSeconds)))[0];
-    return (bool)row["claimed"]! ? Results.Ok(row) : Results.Conflict(row);
+    return (bool)row["claimed"]!
+        ? Results.Ok(new { claimed = true, reason = row["reason"], claimToken = row["claim_token"] })
+        : Results.Conflict(new { claimed = false, reason = row["reason"] });
 });
 
-app.MapPost("/tasks/{id}/heartbeat", async (string id, Lease body, HttpContext http, Database db, CancellationToken ct) =>
+app.MapPost("/tasks/{id}/heartbeat", async (string id, Heartbeat body, HttpContext http, Database db, CancellationToken ct) =>
 {
     if (!ValidId(id) || !ValidLease(body.LeaseSeconds)) return BadRequest("invalid_input");
-    var row = (await db.Call("coord.heartbeat", ct,
-        ("@task_id", id), ("@station", Caller(http).Name), ("@lease_seconds", body.LeaseSeconds)))[0];
+    if (body.ClaimToken is not Guid token) return BadRequest("claim_token_required");
+    var row = (await db.Call("coord.heartbeat", ct, ("@task_id", id),
+        ("@station", Caller(http).Name), ("@lease_seconds", body.LeaseSeconds), ("@claim_token", token)))[0];
     return (bool)row["extended"]! ? Results.Ok() : Results.Conflict(new { error = "lease_not_held" });
 });
 
-app.MapPost("/tasks/{id}/complete", async (string id, HttpContext http, Database db, CancellationToken ct) =>
+app.MapPost("/tasks/{id}/complete", async (string id, Completion body, HttpContext http, Database db, CancellationToken ct) =>
 {
     if (!ValidId(id)) return BadRequest("invalid_id");
-    var row = (await db.Call("coord.complete_task", ct, ("@task_id", id), ("@station", Caller(http).Name)))[0];
+    if (body.ClaimToken is not Guid token) return BadRequest("claim_token_required");
+    var row = (await db.Call("coord.complete_task", ct,
+        ("@task_id", id), ("@station", Caller(http).Name), ("@claim_token", token)))[0];
     return (int)row["completed"]! == 1 ? Results.Ok() : Results.Conflict(new { error = "lease_not_held" });
 });
 
-app.MapPost("/tasks/{id}/release", async (string id, Reason body, HttpContext http, Database db, CancellationToken ct) =>
+app.MapPost("/tasks/{id}/release", async (string id, Release body, HttpContext http, Database db, CancellationToken ct) =>
 {
     if (!ValidId(id) || string.IsNullOrWhiteSpace(body.Text)) return BadRequest("invalid_input");
+    if (body.ClaimToken is not Guid token) return BadRequest("claim_token_required");
     var row = (await db.Call("coord.release_task", ct,
-        ("@task_id", id), ("@station", Caller(http).Name), ("@reason", body.Text)))[0];
+        ("@task_id", id), ("@station", Caller(http).Name), ("@reason", body.Text), ("@claim_token", token)))[0];
     return (bool)row["released"]! ? Results.Ok() : Results.Conflict(row);
 });
 
@@ -135,6 +143,9 @@ owner.MapPost("/tasks/{id}/retry", async (string id, Reason body, HttpContext ht
 app.Run();
 
 public sealed record Lease(int LeaseSeconds);
+public sealed record Heartbeat(int LeaseSeconds, Guid? ClaimToken);
+public sealed record Completion(Guid? ClaimToken);
+public sealed record Release(string Text, Guid? ClaimToken);
 public sealed record Reason(string Text);
 public sealed record Handoff(string To, string? Payload);
 public sealed record NewTask(string Id, string? ParentId, string? ApprovalId, int Priority = 0, int? MaxAttempts = null);

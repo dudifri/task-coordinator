@@ -118,7 +118,8 @@ if (-not $created) { Fail "The API did not answer at $base in time. Run 'docker 
 $agent = @{ 'X-Api-Key' = $settings['AGENT_API_KEY'] }
 $next = Invoke-RestMethod -Method Post -Uri "$base/tasks/next" -Headers $agent -ContentType 'application/json' -Body '{"leaseSeconds":60}'
 if ($next.taskId -ne $id) { Fail "Unexpected answer from /tasks/next: $($next | ConvertTo-Json -Compress)" }
-Invoke-RestMethod -Method Post -Uri "$base/tasks/$id/complete" -Headers $agent | Out-Null
+Invoke-RestMethod -Method Post -Uri "$base/tasks/$id/complete" -Headers $agent -ContentType 'application/json' `
+    -Body (@{ claimToken = $next.claimToken } | ConvertTo-Json) | Out-Null
 
 Write-Host ''
 Write-Host 'Task Coordinator is running and passed a real create / next / complete check.' -ForegroundColor Green
