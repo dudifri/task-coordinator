@@ -117,6 +117,21 @@ The data is kept between runs. `docker compose down -v` deletes it. SQL Server k
 not upgrade an existing database when the scripts in `sql/` change: run the new scripts on it yourself
 (with `sqlcmd`, as shown at the top of each file), or delete the data.
 
+## Use from other machines
+
+One coordinator runs on one machine, and the others send their requests to it, at
+`http://<address of that machine>:8080`, with an API key. No setting is needed for this: with Docker Compose
+the API listens on all addresses of its machine.
+
+**Nothing is encrypted.** The API speaks plain HTTP, so API keys and task data cross the network as they are.
+This is deliberate: the project is meant for a closed home network that does not need encryption.
+**To use it beyond such a network you must add HTTPS first**, for example with a reverse proxy in front
+of the API.
+
+To limit where it listens, set `API_BIND` in `.env`: `127.0.0.1` for this machine only, or one network
+address of this machine (it is then not reachable on `127.0.0.1`). The firewall of the machine may need to
+allow the port.
+
 ## Run without Docker
 
 1. Create the database: run the scripts in `sql/` in numeric order with `sqlcmd`.

@@ -55,6 +55,17 @@ jobs:
           docker compose up -d
           set -a; . ./.env; set +a
           bash docker/smoke-test.sh
+      - name: By default the API answers on a network address
+        run: |
+          set -a; . ./.env; set +a
+          API_BIND=$(hostname -I | awk '{print $1}') bash docker/smoke-test.sh
+      - name: API_BIND=127.0.0.1 keeps it on this machine
+        run: |
+          echo "API_BIND=127.0.0.1" >> .env
+          docker compose up -d
+          set -a; . ./.env; set +a
+          bash docker/smoke-test.sh
+          ! curl -s --max-time 5 "http://$(hostname -I | awk '{print $1}'):8080" > /dev/null
       - name: Logs
         if: failure()
         run: docker compose logs

@@ -99,7 +99,10 @@ $ErrorActionPreference = $previous
 if ($composeExit -ne 0) { Fail 'docker compose up failed. See the messages above; "docker compose logs" shows more.' }
 
 $port = if ($settings['API_PORT']) { $settings['API_PORT'] } else { '8080' }
-$base = "http://127.0.0.1:$port"
+# The check goes to the address the API listens on. 0.0.0.0 (the default) includes this machine.
+$address = $settings['API_BIND']
+if (-not $address -or $address -eq '0.0.0.0') { $address = '127.0.0.1' }
+$base = "http://${address}:$port"
 $id = 'quick-start-' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 
 # The API answers only after the database is created, which can take a minute.

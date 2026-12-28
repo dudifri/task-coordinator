@@ -45,8 +45,9 @@ services:
       # Empty means no notifications are sent (they wait in the database).
       Notifications__WebhookUrl: ${NOTIFY_WEBHOOK_URL:-}
     ports:
-      # Local machine only: the API speaks plain HTTP.
-      - "127.0.0.1:${API_PORT:-8080}:8080"
+      # All network addresses of this machine, unless API_BIND says otherwise.
+      # The API speaks plain HTTP: run it on a private network only.
+      - "${API_BIND:-0.0.0.0}:${API_PORT:-8080}:8080"
 
 volumes:
   db-data:
